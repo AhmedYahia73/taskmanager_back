@@ -481,12 +481,21 @@ const todayTasks = async (req, res) => {
 exports.todayTasks = todayTasks;
 // ✅ Get Options / Dropdown Lists (Projects, Groups, Engineers)
 const lists = async (req, res) => {
-    const projects_list = await db_1.db
+    const currentUserId = req.user?.id;
+    const isGlobalAdmin = req.user?.role === 'admin' || req.user?.role === 'super_admin';
+    const raw_projects_list = await db_1.db
         .select({
         id: schema_1.projects.id,
         name: schema_1.projects.name,
+        tester_id: schema_1.projects.tester_id,
     })
         .from(schema_1.projects);
+    const projects_list = raw_projects_list.map(p => ({
+        id: p.id,
+        name: p.name,
+        tester_id: p.tester_id,
+        user_role: isGlobalAdmin ? 'admin' : (p.tester_id === currentUserId ? 'leader' : 'engineer')
+    }));
     const groups_list = await db_1.db
         .select({
         id: schema_1.projectGroups.id,
@@ -860,11 +869,22 @@ const updateTasks = async (req, res) => {
     if (!existingTask) {
         throw new NotFound_1.NotFound("Task not found");
     }
-    const [project] = existingTask.project_id
+    let taskProjectId = existingTask.project_id;
+    if (!taskProjectId && existingTask.group_id) {
+        const [group] = await db_1.db
+            .select({ project_id: schema_1.projectGroups.project_id })
+            .from(schema_1.projectGroups)
+            .where((0, drizzle_orm_1.eq)(schema_1.projectGroups.id, existingTask.group_id))
+            .limit(1);
+        if (group?.project_id) {
+            taskProjectId = group.project_id;
+        }
+    }
+    const [project] = taskProjectId
         ? await db_1.db
             .select({ tester_id: schema_1.projects.tester_id })
             .from(schema_1.projects)
-            .where((0, drizzle_orm_1.eq)(schema_1.projects.id, existingTask.project_id))
+            .where((0, drizzle_orm_1.eq)(schema_1.projects.id, taskProjectId))
             .limit(1)
         : [];
     const isLeader = project?.tester_id === req.user?.id;
@@ -1107,18 +1127,29 @@ exports.deleteTaskDocumentation = deleteTaskDocumentation;
 const addTaskVoice = async (req, res) => {
     const { id } = req.params;
     const [existingTask] = await db_1.db
-        .select({ id: schema_1.tasks.id, project_id: schema_1.tasks.project_id, user_id: schema_1.tasks.user_id })
+        .select({ id: schema_1.tasks.id, project_id: schema_1.tasks.project_id, group_id: schema_1.tasks.group_id, user_id: schema_1.tasks.user_id })
         .from(schema_1.tasks)
         .where((0, drizzle_orm_1.eq)(schema_1.tasks.id, id))
         .limit(1);
     if (!existingTask) {
         throw new NotFound_1.NotFound("Task not found");
     }
-    const [project] = existingTask.project_id
+    let taskProjectId = existingTask.project_id;
+    if (!taskProjectId && existingTask.group_id) {
+        const [group] = await db_1.db
+            .select({ project_id: schema_1.projectGroups.project_id })
+            .from(schema_1.projectGroups)
+            .where((0, drizzle_orm_1.eq)(schema_1.projectGroups.id, existingTask.group_id))
+            .limit(1);
+        if (group?.project_id) {
+            taskProjectId = group.project_id;
+        }
+    }
+    const [project] = taskProjectId
         ? await db_1.db
             .select({ tester_id: schema_1.projects.tester_id })
             .from(schema_1.projects)
-            .where((0, drizzle_orm_1.eq)(schema_1.projects.id, existingTask.project_id))
+            .where((0, drizzle_orm_1.eq)(schema_1.projects.id, taskProjectId))
             .limit(1)
         : [];
     const isLeader = project?.tester_id === req.user?.id;
@@ -1686,11 +1717,12 @@ const getKanbanStatusProjects = async (req, res) => {
             status: schema_1.tasks.status,
             project_id: schema_1.tasks.project_id,
             project_name: schema_1.projects.name,
+            tester_id: schema_1.projects.tester_id,
             total: (0, drizzle_orm_1.count)(schema_1.tasks.id)
         })
             .from(schema_1.tasks)
             .leftJoin(schema_1.projects, (0, drizzle_orm_1.eq)(schema_1.tasks.project_id, schema_1.projects.id))
-            .groupBy(schema_1.tasks.status, schema_1.tasks.project_id, schema_1.projects.name)
+            .groupBy(schema_1.tasks.status, schema_1.tasks.project_id, schema_1.projects.name, schema_1.projects.tester_id)
             .orderBy((0, drizzle_orm_1.asc)(schema_1.projects.name))
             .$dynamic();
         if (whereConditions.length > 0) {
@@ -1717,12 +1749,15 @@ const getKanbanStatusProjects = async (req, res) => {
             const projId = r.project_id || 'unassigned';
             const projName = r.project_name || 'General / No Project';
             const total = Number(r.total || 0);
+            const user_role = isGlobalAdmin ? 'admin' : (r.tester_id === currentUserId ? 'leader' : 'engineer');
             if (!projectsByStatus[st]) {
                 projectsByStatus[st] = [];
             }
             projectsByStatus[st].push({
                 project_id: projId,
                 project_name: projName,
+                tester_id: r.tester_id,
+                user_role,
                 total
             });
             statusTotals[st] = (statusTotals[st] || 0) + total;
@@ -1730,6 +1765,8 @@ const getKanbanStatusProjects = async (req, res) => {
                 uniqueProjectsMap.set(projId, {
                     project_id: projId,
                     project_name: projName,
+                    tester_id: r.tester_id,
+                    user_role,
                     total: 0
                 });
             }

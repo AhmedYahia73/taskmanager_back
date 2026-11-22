@@ -587,12 +587,23 @@ export const todayTasks = async (req: Request, res: Response) => {
 
 // ✅ Get Options / Dropdown Lists (Projects, Groups, Engineers)
 export const lists = async (req: Request, res: Response) => {
-    const projects_list = await db
+    const currentUserId = req.user?.id;
+    const isGlobalAdmin = req.user?.role === 'admin' || req.user?.role === 'super_admin';
+
+    const raw_projects_list = await db
         .select({
             id: projects.id,
             name: projects.name,
+            tester_id: projects.tester_id,
         })
         .from(projects);
+
+    const projects_list = raw_projects_list.map(p => ({
+        id: p.id,
+        name: p.name,
+        tester_id: p.tester_id,
+        user_role: isGlobalAdmin ? 'admin' : (p.tester_id === currentUserId ? 'leader' : 'engineer')
+    }));
 
     const groups_list = await db
         .select({
@@ -1036,11 +1047,23 @@ export const updateTasks = async (req: Request, res: Response) => {
         throw new NotFound("Task not found");
     } 
 
-    const [project] = existingTask.project_id
+    let taskProjectId = existingTask.project_id;
+    if (!taskProjectId && existingTask.group_id) {
+        const [group] = await db
+            .select({ project_id: projectGroups.project_id })
+            .from(projectGroups)
+            .where(eq(projectGroups.id, existingTask.group_id))
+            .limit(1);
+        if (group?.project_id) {
+            taskProjectId = group.project_id;
+        }
+    }
+
+    const [project] = taskProjectId
         ? await db
             .select({ tester_id: projects.tester_id })
             .from(projects)
-            .where(eq(projects.id, existingTask.project_id))
+            .where(eq(projects.id, taskProjectId))
             .limit(1)
         : [];
 
@@ -1314,7 +1337,7 @@ export const addTaskVoice = async (req: Request, res: Response) => {
     const { id } = req.params;
 
     const [existingTask] = await db
-        .select({ id: tasks.id, project_id: tasks.project_id, user_id: tasks.user_id })
+        .select({ id: tasks.id, project_id: tasks.project_id, group_id: tasks.group_id, user_id: tasks.user_id })
         .from(tasks)
         .where(eq(tasks.id, id))
         .limit(1);
@@ -1323,11 +1346,23 @@ export const addTaskVoice = async (req: Request, res: Response) => {
         throw new NotFound("Task not found");
     }
 
-    const [project] = existingTask.project_id
+    let taskProjectId = existingTask.project_id;
+    if (!taskProjectId && existingTask.group_id) {
+        const [group] = await db
+            .select({ project_id: projectGroups.project_id })
+            .from(projectGroups)
+            .where(eq(projectGroups.id, existingTask.group_id))
+            .limit(1);
+        if (group?.project_id) {
+            taskProjectId = group.project_id;
+        }
+    }
+
+    const [project] = taskProjectId
         ? await db
             .select({ tester_id: projects.tester_id })
             .from(projects)
-            .where(eq(projects.id, existingTask.project_id))
+            .where(eq(projects.id, taskProjectId))
             .limit(1)
         : [];
 
@@ -1994,11 +2029,12 @@ export const getKanbanStatusProjects = async (req: Request, res: Response) => {
                 status: tasks.status,
                 project_id: tasks.project_id,
                 project_name: projects.name,
+                tester_id: projects.tester_id,
                 total: count(tasks.id)
             })
             .from(tasks)
             .leftJoin(projects, eq(tasks.project_id, projects.id))
-            .groupBy(tasks.status, tasks.project_id, projects.name)
+            .groupBy(tasks.status, tasks.project_id, projects.name, projects.tester_id)
             .orderBy(asc(projects.name))
             .$dynamic();
 
@@ -2008,7 +2044,7 @@ export const getKanbanStatusProjects = async (req: Request, res: Response) => {
 
         const rows = await query;
 
-        const projectsByStatus: Record<string, Array<{ project_id: string; project_name: string; total: number }>> = {
+        const projectsByStatus: Record<string, Array<{ project_id: string; project_name: string; tester_id?: string | null; user_role?: string; total: number }>> = {
             pending: [],
             inprogress: [],
             done: [],
@@ -2024,13 +2060,14 @@ export const getKanbanStatusProjects = async (req: Request, res: Response) => {
             approve: 0
         };
 
-        const uniqueProjectsMap = new Map<string, { project_id: string; project_name: string; total: number }>();
+        const uniqueProjectsMap = new Map<string, { project_id: string; project_name: string; tester_id?: string | null; user_role?: string; total: number }>();
 
         rows.forEach(r => {
             const st = r.status || 'pending';
             const projId = r.project_id || 'unassigned';
             const projName = r.project_name || 'General / No Project';
             const total = Number(r.total || 0);
+            const user_role = isGlobalAdmin ? 'admin' : (r.tester_id === currentUserId ? 'leader' : 'engineer');
 
             if (!projectsByStatus[st]) {
                 projectsByStatus[st] = [];
@@ -2038,6 +2075,8 @@ export const getKanbanStatusProjects = async (req: Request, res: Response) => {
             projectsByStatus[st].push({
                 project_id: projId,
                 project_name: projName,
+                tester_id: r.tester_id,
+                user_role,
                 total
             });
 
@@ -2047,6 +2086,8 @@ export const getKanbanStatusProjects = async (req: Request, res: Response) => {
                 uniqueProjectsMap.set(projId, {
                     project_id: projId,
                     project_name: projName,
+                    tester_id: r.tester_id,
+                    user_role,
                     total: 0
                 });
             }
