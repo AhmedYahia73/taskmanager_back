@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.addExtraTimeRequest = exports.deleteExtraTimeRequest = exports.updateExtraTimeRequestStatus = exports.getExtraTimeRequests = exports.deletePermission = exports.updatePermission = exports.addPermission = exports.updatePermissionStatus = exports.getPermissions = exports.updateHolidaysSystem = exports.getHolidaysSystem = exports.deleteAttendance = exports.updateAttendance = exports.addAttendance = exports.getUserAttendanceCurrentStatus = exports.getAttendance = exports.deleteOnlineRequest = exports.updateOnlineRequest = exports.addOnlineRequest = exports.updateOnlineRequestStatus = exports.getOnlineRequests = exports.deleteHolidayRequest = exports.updateHolidayRequest = exports.addHolidayRequest = exports.updateHolidayRequestStatus = exports.getHolidayRequests = void 0;
 const db_1 = require("../../models/db");
 const schema_1 = require("../../models/schema");
+const attendanceDelay_1 = require("../../utils/attendanceDelay");
 const drizzle_orm_1 = require("drizzle-orm");
 const response_1 = require("../../utils/response");
 const notificationService_1 = require("../../services/notificationService");
@@ -348,31 +349,16 @@ const calculateHoursAndDelay = async (userId, fromDate, toDate) => {
             }
         }
     }
-    // 1. حساب دقائق التأخير في الحضور (القدوم مبكراً لا يعوض)
-    const checkInMinutes = fromDate.getHours() * 60 + fromDate.getMinutes();
-    const shiftStartMinutes = shiftFromH * 60 + shiftFromM;
-    const lateMinutes = Math.max(0, checkInMinutes - shiftStartMinutes);
-    // 2. حساب دقائق الانصراف المبكر (البقاء متأخراً لا يعوض التأخير في الحضور)
-    let earlyMinutes = 0;
-    if (toDate) {
-        const checkOutMinutes = toDate.getHours() * 60 + toDate.getMinutes();
-        let shiftEndMinutes = shiftToH * 60 + shiftToM;
-        if (shiftEndMinutes < shiftStartMinutes) {
-            shiftEndMinutes += 24 * 60;
-        }
-        let adjustedCheckOut = checkOutMinutes;
-        if (shiftEndMinutes >= 24 * 60 && adjustedCheckOut < shiftStartMinutes) {
-            adjustedCheckOut += 24 * 60;
-        }
-        earlyMinutes = Math.max(0, shiftEndMinutes - adjustedCheckOut);
-    }
-    // 3. إجمالي الدقائق الضائعة (تأخير حضور + انصراف مبكر)
-    const totalLostMinutes = lateMinutes + earlyMinutes;
-    // 4. تطبيق سماحية التأخير (delay_premission_minutes)
-    if (totalLostMinutes > delayPermissionMinutes) {
-        delay = totalLostMinutes / 60;
-    }
-    // Deduct approved permissions for that day
+    // 1. إجمالي الدقائق الضائعة (تأخير حضور + انصراف مبكر)
+    const { totalLostMinutes } = (0, attendanceDelay_1.calculateOnsiteLostMinutes)({
+        fromDate,
+        toDate,
+        shiftFromH,
+        shiftFromM,
+        shiftToH,
+        shiftToM,
+    });
+    // 2. جلب ساعات الاستئذان المعتمدة لهذا اليوم وخصمها قبل تطبيق سماحية التأخير
     const todayStart = new Date(fromDate);
     todayStart.setHours(0, 0, 0, 0);
     const todayEnd = new Date(fromDate);
@@ -385,10 +371,11 @@ const calculateHoursAndDelay = async (userId, fromDate, toDate) => {
     for (const p of permRecords) {
         permHours += p.hours;
     }
-    if (delay > 0 && permHours > 0) {
-        delay = Math.max(0, delay - permHours);
-    }
-    delay = Number(delay.toFixed(2));
+    delay = (0, attendanceDelay_1.calculateDelayHours)({
+        rawLostMinutes: totalLostMinutes,
+        permissionHours: permHours,
+        delayPermissionMinutes,
+    });
     return { hours, delay };
 };
 const getUserAttendanceCurrentStatus = async (req, res) => {

@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { db } from "../../models/db";
 import { holidayRequests, onlineRequests, attendance, users, holidays, permissions, settings, shifts, extraTimeRequests } from "../../models/schema"; 
+import { calculateDelayHours, calculateOnsiteLostMinutes } from "../../utils/attendanceDelay";
 import { eq, desc, ne, count, and, isNull, gte, lte } from 'drizzle-orm';
 import { SuccessResponse } from "../../utils/response";
 import { notifyUser, notifyAdmins } from "../../services/notificationService";
@@ -358,35 +359,17 @@ const calculateHoursAndDelay = async (userId: string, fromDate: Date, toDate: Da
         }
     }
 
-    // 1. حساب دقائق التأخير في الحضور (القدوم مبكراً لا يعوض)
-    const checkInMinutes = fromDate.getHours() * 60 + fromDate.getMinutes();
-    const shiftStartMinutes = shiftFromH * 60 + shiftFromM;
-    const lateMinutes = Math.max(0, checkInMinutes - shiftStartMinutes);
+    // 1. إجمالي الدقائق الضائعة (تأخير حضور + انصراف مبكر)
+    const { totalLostMinutes } = calculateOnsiteLostMinutes({
+        fromDate,
+        toDate,
+        shiftFromH,
+        shiftFromM,
+        shiftToH,
+        shiftToM,
+    });
 
-    // 2. حساب دقائق الانصراف المبكر (البقاء متأخراً لا يعوض التأخير في الحضور)
-    let earlyMinutes = 0;
-    if (toDate) {
-        const checkOutMinutes = toDate.getHours() * 60 + toDate.getMinutes();
-        let shiftEndMinutes = shiftToH * 60 + shiftToM;
-        if (shiftEndMinutes < shiftStartMinutes) {
-            shiftEndMinutes += 24 * 60;
-        }
-        let adjustedCheckOut = checkOutMinutes;
-        if (shiftEndMinutes >= 24 * 60 && adjustedCheckOut < shiftStartMinutes) {
-            adjustedCheckOut += 24 * 60;
-        }
-        earlyMinutes = Math.max(0, shiftEndMinutes - adjustedCheckOut);
-    }
-
-    // 3. إجمالي الدقائق الضائعة (تأخير حضور + انصراف مبكر)
-    const totalLostMinutes = lateMinutes + earlyMinutes;
-
-    // 4. تطبيق سماحية التأخير (delay_premission_minutes)
-    if (totalLostMinutes > delayPermissionMinutes) {
-        delay = totalLostMinutes / 60;
-    }
-
-    // Deduct approved permissions for that day
+    // 2. جلب ساعات الاستئذان المعتمدة لهذا اليوم وخصمها قبل تطبيق سماحية التأخير
     const todayStart = new Date(fromDate);
     todayStart.setHours(0, 0, 0, 0);
     const todayEnd = new Date(fromDate);
@@ -408,11 +391,12 @@ const calculateHoursAndDelay = async (userId: string, fromDate: Date, toDate: Da
     for (const p of permRecords) {
         permHours += p.hours;
     }
-    if (delay > 0 && permHours > 0) {
-        delay = Math.max(0, delay - permHours);
-    }
 
-    delay = Number(delay.toFixed(2));
+    delay = calculateDelayHours({
+        rawLostMinutes: totalLostMinutes,
+        permissionHours: permHours,
+        delayPermissionMinutes,
+    });
 
     return { hours, delay };
 };

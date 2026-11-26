@@ -13,6 +13,7 @@ import {
 } from "../models/schema";
 import { eq, desc, and, isNull, gte, lte } from "drizzle-orm";
 import { isOnlineDayAllowed, normalizeOnlineDays } from "../utils/onlineDays";
+import { calculateDelayHours, calculateOnsiteLostMinutes } from "../utils/attendanceDelay";
 
 export function normalizeLocations(rawLocations: any): [number, number][] {
   if (!rawLocations) return [];
@@ -433,16 +434,7 @@ export const executeCheckInLogic = async (
   const lateMinutes = Math.max(0, checkInMinutes - shiftStartMinutes);
   const delayPermissionMinutes = Number(systemSettings?.delay_premission_minutes || 0);
 
-  let initialDelay = 0;
-  // للأيام الأونلاين المعتمدة: لا يحسب تأخير عند تسجيل الحضور لأن ساعات العمل مرنة
-  if (!isRequestOnline && !isOnlineDay) {
-    if (lateMinutes > delayPermissionMinutes) {
-      // Exceeded allowed delay permission minutes -> full delay calculated
-      initialDelay = lateMinutes / 60;
-    }
-  }
-
-  // Deduct approved permissions for today if any
+  // Fetch approved permissions for today before applying grace period
   const todayStartCheck = new Date(now);
   todayStartCheck.setHours(0, 0, 0, 0);
   const todayEndCheck = new Date(now);
@@ -465,11 +457,15 @@ export const executeCheckInLogic = async (
     permissionHoursCoveredCheck += p.hours;
   }
 
-  if (initialDelay > 0 && permissionHoursCoveredCheck > 0) {
-    initialDelay = Math.max(0, initialDelay - permissionHoursCoveredCheck);
+  let initialDelay = 0;
+  // للأيام الأونلاين المعتمدة: لا يحسب تأخير عند تسجيل الحضور لأن ساعات العمل مرنة
+  if (!isRequestOnline && !isOnlineDay) {
+    initialDelay = calculateDelayHours({
+      rawLostMinutes: lateMinutes,
+      permissionHours: permissionHoursCoveredCheck,
+      delayPermissionMinutes,
+    });
   }
-
-  initialDelay = Number(initialDelay.toFixed(2));
 
   await db.insert(attendance).values({
     userId,
@@ -653,8 +649,6 @@ export const executeCheckOutLogic = async (
   const diffMs = toDate.getTime() - recordFromDate.getTime();
   const workedHours = Number((diffMs / (1000 * 60 * 60)).toFixed(2));
 
-  let delay = 0;
-  let earlyLeave = 0;
   const delayPermissionMinutes = Number(systemSettings?.delay_premission_minutes || 0);
 
   let shiftFromH = 9;
@@ -703,23 +697,6 @@ export const executeCheckOutLogic = async (
     }
   }
 
-  // 1. Calculate late arrival (coming early does not count as late or negative)
-  const checkInMinutes = recordFromDate.getHours() * 60 + recordFromDate.getMinutes();
-  const shiftStartMinutes = shiftFromH * 60 + shiftFromM;
-  const lateMinutes = Math.max(0, checkInMinutes - shiftStartMinutes);
-
-  // 2. Calculate early departure (staying late does NOT compensate for late arrival)
-  const checkOutMinutes = toDate.getHours() * 60 + toDate.getMinutes();
-  let shiftEndMinutes = shiftToH * 60 + shiftToM;
-  if (shiftEndMinutes < shiftStartMinutes) {
-    shiftEndMinutes += 24 * 60;
-  }
-  let adjustedCheckOut = checkOutMinutes;
-  if (shiftEndMinutes >= 24 * 60 && adjustedCheckOut < shiftStartMinutes) {
-    adjustedCheckOut += 24 * 60;
-  }
-  const earlyMinutes = Math.max(0, shiftEndMinutes - adjustedCheckOut);
-
   const isOnlineDayAtCheckout = isOnlineDayAllowed(currentDayStr, currentUser[0]?.online_days, systemSettings?.online_days);
 
   // Check if there is an approved online request for today
@@ -748,28 +725,11 @@ export const executeCheckOutLogic = async (
 
   // 🌐 اللى يعمل checkout خارج نطاق المكان يتحسب online
   const isOutsideLocation = !departureOnsite;
-  const finalOnsite = isOutsideLocation ? false : Boolean(record.onsite);
   const finalIsRequestOnline = isOutsideLocation
     ? true
     : Boolean(record.isRequestOnline || isOnlineDayAtCheckout || hasApprovedOnlineRequest);
 
   const isApprovedOnlineCheckout = isOutsideLocation || record.isRequestOnline || isOnlineDayAtCheckout || hasApprovedOnlineRequest;
-
-  if (isApprovedOnlineCheckout) {
-    // للأيام الأونلاين المعتمدة أو الخروج أونلاين: ساعات العمل مرنة، التأخير يُحسب فقط على عجز إجمالي الساعات المطلوبة
-    const dailyOfficialHours = (shiftToH + shiftToM / 60) - (shiftFromH + shiftFromM / 60);
-    const deficitHours = Math.max(0, dailyOfficialHours - workedHours);
-    const deficitMinutes = deficitHours * 60;
-    if (deficitMinutes > delayPermissionMinutes) {
-      delay = deficitHours;
-    }
-  } else {
-    // للأيام الحضورية: الحساب بمواعيد بداية ونهاية الشيفت
-    const totalLostMinutes = lateMinutes + earlyMinutes;
-    if (totalLostMinutes > delayPermissionMinutes) {
-      delay = totalLostMinutes / 60;
-    }
-  }
 
   const todayStart = new Date(recordFromDate);
   todayStart.setHours(0, 0, 0, 0);
@@ -788,22 +748,38 @@ export const executeCheckOutLogic = async (
       )
     );
 
-  let totalPenalty = delay;
   let permissionHoursCovered = 0;
-
   for (const p of permRecords) {
     permissionHoursCovered += p.hours;
   }
 
-  if (totalPenalty > 0 && permissionHoursCovered > 0) {
-    if (permissionHoursCovered >= totalPenalty) {
-      totalPenalty = 0;
-    } else {
-      totalPenalty -= permissionHoursCovered;
-    }
+  let totalPenalty = 0;
+  if (isApprovedOnlineCheckout) {
+    // للأيام الأونلاين المعتمدة أو الخروج أونلاين: ساعات العمل مرنة، التأخير يُحسب فقط على عجز إجمالي الساعات المطلوبة بعد خصم الاستئذانات المعتمدة
+    let dailyOfficialHours = (shiftToH + shiftToM / 60) - (shiftFromH + shiftFromM / 60);
+    if (dailyOfficialHours < 0) dailyOfficialHours += 24;
+    const deficitMinutes = Math.max(0, dailyOfficialHours - workedHours) * 60;
+    totalPenalty = calculateDelayHours({
+      rawLostMinutes: deficitMinutes,
+      permissionHours: permissionHoursCovered,
+      delayPermissionMinutes,
+    });
+  } else {
+    // للأيام الحضورية: الحساب بمواعيد بداية ونهاية الشيفت بعد خصم الاستئذانات المعتمدة
+    const { totalLostMinutes } = calculateOnsiteLostMinutes({
+      fromDate: recordFromDate,
+      toDate,
+      shiftFromH,
+      shiftFromM,
+      shiftToH,
+      shiftToM,
+    });
+    totalPenalty = calculateDelayHours({
+      rawLostMinutes: totalLostMinutes,
+      permissionHours: permissionHoursCovered,
+      delayPermissionMinutes,
+    });
   }
-
-  totalPenalty = Number(totalPenalty.toFixed(2));
 
   // 🌐 تحديد نوع الأونلاين (checkout or checkin or all)
   const isCheckinOnline = !record.onsite;

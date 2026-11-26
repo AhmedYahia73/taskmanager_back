@@ -5,6 +5,7 @@ const db_1 = require("../models/db");
 const schema_1 = require("../models/schema");
 const drizzle_orm_1 = require("drizzle-orm");
 const onlineDays_1 = require("../utils/onlineDays");
+const attendanceDelay_1 = require("../utils/attendanceDelay");
 const calculateAttendanceReport = async (userId, fromDateStr, toDateStr, page = 1, limit = 10) => {
     const fromDate = new Date(fromDateStr);
     fromDate.setHours(0, 0, 0, 0);
@@ -336,8 +337,6 @@ const calculateAttendanceReport = async (userId, fromDateStr, toDateStr, page = 
             }
             const delayPermissionMinutes = Number(sysSettings?.delay_premission_minutes || 0);
             const attFrom = new Date(att.from);
-            const checkInMinutes = attFrom.getHours() * 60 + attFrom.getMinutes();
-            const shiftStartMinutes = shiftStartH * 60 + shiftStartM;
             let workedHours = att.hours || 0;
             if (!workedHours && att.from && att.to) {
                 const diffMs = new Date(att.to).getTime() - new Date(att.from).getTime();
@@ -354,42 +353,32 @@ const calculateAttendanceReport = async (userId, fromDateStr, toDateStr, page = 
             let dayDelay = 0;
             if (isApprovedOnline) {
                 // للأيام الأونلاين المعتمدة: ساعات العمل مرنة في أي وقت خلال اليوم
-                // التأخير يُحسب فقط عند وجود عجز في إجمالي ساعات العمل المطلوبة للشيفت
+                // التأخير يُحسب فقط عند وجود عجز في إجمالي ساعات العمل المطلوبة للشيفت بعد خصم الاستئذانات المعتمدة
                 if (att.to) {
-                    const deficitHours = Math.max(0, dailyOfficial - workedHours);
-                    const deficitMinutes = deficitHours * 60;
-                    if (deficitMinutes > delayPermissionMinutes) {
-                        dayDelay = deficitHours;
-                    }
+                    const deficitMinutes = Math.max(0, dailyOfficial - workedHours) * 60;
+                    dayDelay = (0, attendanceDelay_1.calculateDelayHours)({
+                        rawLostMinutes: deficitMinutes,
+                        permissionHours: pHours,
+                        delayPermissionMinutes,
+                    });
                 }
             }
             else {
                 // للأيام الحضورية Onsite: مواعيد الحضور والانصراف ملزمة وفق بداية ونهاية الشيفت
-                const lateMinutes = Math.max(0, checkInMinutes - shiftStartMinutes);
-                let earlyMinutes = 0;
-                if (att.to) {
-                    const attTo = new Date(att.to);
-                    const checkOutMinutes = attTo.getHours() * 60 + attTo.getMinutes();
-                    let shiftEndMinutes = shiftEndH * 60 + shiftEndM;
-                    if (shiftEndMinutes < shiftStartMinutes) {
-                        shiftEndMinutes += 24 * 60;
-                    }
-                    let adjustedCheckOut = checkOutMinutes;
-                    if (shiftEndMinutes >= 24 * 60 && adjustedCheckOut < shiftStartMinutes) {
-                        adjustedCheckOut += 24 * 60;
-                    }
-                    earlyMinutes = Math.max(0, shiftEndMinutes - adjustedCheckOut);
-                }
-                const totalLostMinutes = lateMinutes + earlyMinutes;
-                if (totalLostMinutes > delayPermissionMinutes) {
-                    dayDelay = totalLostMinutes / 60;
-                }
+                const { totalLostMinutes } = (0, attendanceDelay_1.calculateOnsiteLostMinutes)({
+                    fromDate: attFrom,
+                    toDate: att.to ? new Date(att.to) : null,
+                    shiftFromH: shiftStartH,
+                    shiftFromM: shiftStartM,
+                    shiftToH: shiftEndH,
+                    shiftToM: shiftEndM,
+                });
+                dayDelay = (0, attendanceDelay_1.calculateDelayHours)({
+                    rawLostMinutes: totalLostMinutes,
+                    permissionHours: pHours,
+                    delayPermissionMinutes,
+                });
             }
-            // خصم ساعات الاستئذان المعتمدة إن وجدت لهذا اليوم
-            if (dayDelay > 0 && pHours > 0) {
-                dayDelay = Math.max(0, dayDelay - pHours);
-            }
-            dayDelay = Number(dayDelay.toFixed(2));
             att.delay = dayDelay;
             totalDelayAcc += dayDelay;
             summary.totalPermissionHours += pHours;
