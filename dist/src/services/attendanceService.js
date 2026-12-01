@@ -347,9 +347,9 @@ const calculateAttendanceReport = async (userId, fromDateStr, toDateStr, page = 
             const hasCheckedOut = Boolean(att.to);
             const isCheckinOnline = !att.onsite;
             const isCheckoutOnline = hasCheckedOut ? att.departureOnsite === false : false;
-            // هل الحضور أونلاين: حضور أونلاين، أو إذا تم الانصراف وكان الانصراف خارج المقر
-            const isOnlineAttendance = isCheckinOnline || isCheckoutOnline;
-            const isApprovedOnline = isOnlineAttendance && (att.isRequestOnline || isOnlineAllowedDay || (oReq && oReq.status === 'approve') || isCheckoutOnline);
+            // ساعات العمل المرنة تُطبق فقط إذا كان الحضور نفسه أونلاين ومعتمداً
+            // أما إذا حضر في المقر (onsite) وانصرف أونلاين، فتظل مواعيد الشيفت ملزمة لحساب التأخير والإضافي
+            const isApprovedOnline = isCheckinOnline && (att.isRequestOnline || isOnlineAllowedDay || (oReq && oReq.status === 'approve'));
             let dayDelay = 0;
             let over_time = 0;
             if (isApprovedOnline) {

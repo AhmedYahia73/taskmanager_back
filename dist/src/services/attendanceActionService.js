@@ -571,7 +571,10 @@ const executeCheckOutLogic = async (params) => {
     const finalIsRequestOnline = isOutsideLocation
         ? true
         : Boolean(record.isRequestOnline || isOnlineDayAtCheckout || hasApprovedOnlineRequest);
-    const isApprovedOnlineCheckout = isOutsideLocation || record.isRequestOnline || isOnlineDayAtCheckout || hasApprovedOnlineRequest;
+    const isCheckinOnline = !record.onsite;
+    // ساعات العمل المرنة تُطبق فقط إذا كان الحضور نفسه أونلاين ومعتمداً
+    // أما إذا حضر في المقر (onsite) وانصرف أونلاين، فتظل مواعيد الشيفت ملزمة لحساب التأخير
+    const isApprovedOnlineCheckout = isCheckinOnline && (Boolean(record.isRequestOnline) || isOnlineDayAtCheckout || hasApprovedOnlineRequest);
     const todayStart = new Date(recordFromDate);
     todayStart.setHours(0, 0, 0, 0);
     const todayEnd = new Date(recordFromDate);
@@ -614,7 +617,6 @@ const executeCheckOutLogic = async (params) => {
         });
     }
     // 🌐 تحديد نوع الأونلاين (checkout or checkin or all)
-    const isCheckinOnline = !record.onsite;
     const isCheckoutOnline = !departureOnsite;
     let onlineType = null;
     if (isCheckinOnline && isCheckoutOnline) {
