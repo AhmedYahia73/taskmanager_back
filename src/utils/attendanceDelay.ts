@@ -14,7 +14,7 @@ export interface OnsiteLostMinutesInput {
 }
 
 /**
- * Calculates late arrival and early departure minutes against shift boundaries.
+ * Calculates late arrival, early departure, and overtime minutes against shift boundaries.
  * Coming early does not offset early departure, and staying late does not offset late arrival.
  */
 export function calculateOnsiteLostMinutes({
@@ -28,29 +28,40 @@ export function calculateOnsiteLostMinutes({
   lateMinutes: number;
   earlyMinutes: number;
   totalLostMinutes: number;
+  overtimeMinutes: number;
 } {
   const checkInMinutes = fromDate.getHours() * 60 + fromDate.getMinutes();
   const shiftStartMinutes = shiftFromH * 60 + shiftFromM;
   const lateMinutes = Math.max(0, checkInMinutes - shiftStartMinutes);
 
   let earlyMinutes = 0;
+  let overtimeMinutes = 0;
   if (toDate) {
     const checkOutMinutes = toDate.getHours() * 60 + toDate.getMinutes();
     let shiftEndMinutes = shiftToH * 60 + shiftToM;
     if (shiftEndMinutes < shiftStartMinutes) {
       shiftEndMinutes += 24 * 60;
     }
+
+    const fromDay = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
+    const toDay = new Date(toDate.getFullYear(), toDate.getMonth(), toDate.getDate());
+    const dayDiff = Math.round((toDay.getTime() - fromDay.getTime()) / (24 * 60 * 60 * 1000));
+
     let adjustedCheckOut = checkOutMinutes;
-    if (shiftEndMinutes >= 24 * 60 && adjustedCheckOut < shiftStartMinutes) {
+    if (dayDiff > 0) {
+      adjustedCheckOut += dayDiff * 24 * 60;
+    } else if (shiftEndMinutes >= 24 * 60 && adjustedCheckOut < shiftStartMinutes) {
       adjustedCheckOut += 24 * 60;
     }
     earlyMinutes = Math.max(0, shiftEndMinutes - adjustedCheckOut);
+    overtimeMinutes = Math.max(0, adjustedCheckOut - shiftEndMinutes);
   }
 
   return {
     lateMinutes,
     earlyMinutes,
     totalLostMinutes: lateMinutes + earlyMinutes,
+    overtimeMinutes,
   };
 }
 

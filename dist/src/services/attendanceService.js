@@ -351,6 +351,7 @@ const calculateAttendanceReport = async (userId, fromDateStr, toDateStr, page = 
             const isOnlineAttendance = isCheckinOnline || isCheckoutOnline;
             const isApprovedOnline = isOnlineAttendance && (att.isRequestOnline || isOnlineAllowedDay || (oReq && oReq.status === 'approve') || isCheckoutOnline);
             let dayDelay = 0;
+            let over_time = 0;
             if (isApprovedOnline) {
                 // للأيام الأونلاين المعتمدة: ساعات العمل مرنة في أي وقت خلال اليوم
                 // التأخير يُحسب فقط عند وجود عجز في إجمالي ساعات العمل المطلوبة للشيفت بعد خصم الاستئذانات المعتمدة
@@ -361,11 +362,14 @@ const calculateAttendanceReport = async (userId, fromDateStr, toDateStr, page = 
                         permissionHours: pHours,
                         delayPermissionMinutes,
                     });
+                    if (workedHours > dailyOfficial) {
+                        over_time = workedHours - dailyOfficial;
+                    }
                 }
             }
             else {
                 // للأيام الحضورية Onsite: مواعيد الحضور والانصراف ملزمة وفق بداية ونهاية الشيفت
-                const { totalLostMinutes } = (0, attendanceDelay_1.calculateOnsiteLostMinutes)({
+                const { totalLostMinutes, overtimeMinutes } = (0, attendanceDelay_1.calculateOnsiteLostMinutes)({
                     fromDate: attFrom,
                     toDate: att.to ? new Date(att.to) : null,
                     shiftFromH: shiftStartH,
@@ -378,13 +382,12 @@ const calculateAttendanceReport = async (userId, fromDateStr, toDateStr, page = 
                     permissionHours: pHours,
                     delayPermissionMinutes,
                 });
+                over_time = overtimeMinutes / 60;
             }
             att.delay = dayDelay;
             totalDelayAcc += dayDelay;
             summary.totalPermissionHours += pHours;
-            let over_time = 0;
-            if (workedHours > dailyOfficial) {
-                over_time = workedHours - dailyOfficial;
+            if (over_time > 0) {
                 summary.totalOvertimeHours += over_time;
             }
             att.over_time = Number(over_time.toFixed(2));
