@@ -158,6 +158,38 @@ export function normalizeMac(mac?: string | null): string {
   return mac.toLowerCase().replace(/[:-]/g, "").trim();
 }
 
+export async function hasApprovedOnlineAccess(
+  userId: string,
+  dayName: string,
+  userOnlineDays: any,
+  systemOnlineDays: any,
+  targetDate: Date = new Date()
+): Promise<boolean> {
+  if (isOnlineDayAllowed(dayName, userOnlineDays, systemOnlineDays)) {
+    return true;
+  }
+
+  const dayStart = new Date(targetDate);
+  dayStart.setHours(0, 0, 0, 0);
+  const dayEnd = new Date(targetDate);
+  dayEnd.setHours(23, 59, 59, 999);
+
+  const approvedReqs = await db
+    .select({ id: onlineRequests.id })
+    .from(onlineRequests)
+    .where(
+      and(
+        eq(onlineRequests.userId, userId),
+        eq(onlineRequests.status, "approve"),
+        gte(onlineRequests.date, dayStart),
+        lte(onlineRequests.date, dayEnd)
+      )
+    )
+    .limit(1);
+
+  return approvedReqs.length > 0;
+}
+
 export const getOpenAttendanceRecord = async (userId: string) => {
   const now = new Date();
   const todayStart = new Date(now);
@@ -373,33 +405,24 @@ export const executeCheckInLogic = async (
     "Saturday",
   ];
   const currentDayName = daysOfWeek[new Date().getDay()];
-  const isOnlineDay = isOnlineDayAllowed(currentDayName, currentUser[0]?.online_days, systemSettings?.online_days);
 
   let isRequestOnline = false;
   if (!onsite) {
-    if (isOnlineDay) {
-      isRequestOnline = true;
-    } else {
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
-      const todayEnd = new Date();
-      todayEnd.setHours(23, 59, 59, 999);
+    isRequestOnline = await hasApprovedOnlineAccess(
+      userId,
+      currentDayName,
+      currentUser[0]?.online_days,
+      systemSettings?.online_days,
+      new Date()
+    );
 
-      const requests = await db
-        .select()
-        .from(onlineRequests)
-        .where(
-          and(
-            eq(onlineRequests.userId, userId),
-            eq(onlineRequests.status, "approve"),
-            gte(onlineRequests.date, todayStart),
-            lte(onlineRequests.date, todayEnd)
-          )
-        );
-
-      if (requests.length > 0) {
-        isRequestOnline = true;
-      }
+    if (!isRequestOnline) {
+      return {
+        success: false,
+        statusCode: 403,
+        message: "You must be within the workplace zone or have an approved online request / scheduled online day to check in.",
+        action: "checkin",
+      };
     }
   }
 
@@ -698,32 +721,24 @@ export const executeCheckOutLogic = async (
   }
 
   const isOnlineDayAtCheckout = isOnlineDayAllowed(currentDayStr, currentUser[0]?.online_days, systemSettings?.online_days);
+  const hasApprovedOnlineRequest = await hasApprovedOnlineAccess(
+    userId,
+    currentDayStr,
+    currentUser[0]?.online_days,
+    systemSettings?.online_days,
+    new Date()
+  );
 
-  // Check if there is an approved online request for today
-  let hasApprovedOnlineRequest = false;
-  const todayStartOnlineCheck = new Date(recordFromDate);
-  todayStartOnlineCheck.setHours(0, 0, 0, 0);
-  const todayEndOnlineCheck = new Date(recordFromDate);
-  todayEndOnlineCheck.setHours(23, 59, 59, 999);
-
-  const approvedOnlineReqs = await db
-    .select()
-    .from(onlineRequests)
-    .where(
-      and(
-        eq(onlineRequests.userId, userId),
-        eq(onlineRequests.status, "approve"),
-        gte(onlineRequests.date, todayStartOnlineCheck),
-        lte(onlineRequests.date, todayEndOnlineCheck)
-      )
-    )
-    .limit(1);
-
-  if (approvedOnlineReqs.length > 0) {
-    hasApprovedOnlineRequest = true;
+  // Block checkout outside the workplace zone unless online work is approved for today
+  if (!departureOnsite && !hasApprovedOnlineRequest) {
+    return {
+      success: false,
+      statusCode: 403,
+      message: "You must be within the workplace zone or have an approved online request / scheduled online day to check out.",
+      action: "checkout",
+    };
   }
 
-  // 🌐 اللى يعمل checkout خارج نطاق المكان يتحسب online
   const isOutsideLocation = !departureOnsite;
   const finalIsRequestOnline = isOutsideLocation
     ? true
