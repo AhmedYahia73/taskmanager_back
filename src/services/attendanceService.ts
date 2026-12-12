@@ -2,7 +2,8 @@ import { db } from "../models/db";
 import { attendance, holidayRequests, onlineRequests, holidays, permissions, settings, users, bonuses, deductions, shifts } from "../models/schema"; 
 import { eq, and, gte, lte, asc, desc } from 'drizzle-orm';
 import { isOnlineDayAllowed, normalizeOnlineDays } from "../utils/onlineDays";
-import { calculateDelayHours, calculateOnsiteLostMinutes } from "../utils/attendanceDelay";
+import { calculateDelayHours, calculateOnsiteLostMinutes, calculateOvertimeHours } from "../utils/attendanceDelay";
+import { getApprovedOverTimeDatesSet } from "./overTimeRequestService";
 
 export const calculateAttendanceReport = async (userId: string, fromDateStr: string, toDateStr: string, page: number = 1, limit: number = 10) => {
     const fromDate = new Date(fromDateStr);
@@ -11,7 +12,7 @@ export const calculateAttendanceReport = async (userId: string, fromDateStr: str
     toDate.setHours(23, 59, 59, 999);
 
     // Fetch all related data in the date range
-    const [attRecords, holReqs, onlReqs, permReqs, holSystem, sysSettingsData, userData] = await Promise.all([
+    const [attRecords, holReqs, onlReqs, permReqs, holSystem, sysSettingsData, userData, approvedOverTimeDates] = await Promise.all([
         db.select().from(attendance)
             .where(and(eq(attendance.userId, userId), gte(attendance.from, fromDate), lte(attendance.from, toDate)))
             .orderBy(asc(attendance.from)),
@@ -23,7 +24,8 @@ export const calculateAttendanceReport = async (userId: string, fromDateStr: str
             .where(and(eq(permissions.userId, userId), gte(permissions.date, fromDate), lte(permissions.date, toDate), eq(permissions.status, "approve"))),
         db.select().from(holidays).limit(1),
         db.select().from(settings).orderBy(desc(settings.createdAt)).limit(1),
-        db.select().from(users).where(eq(users.id, userId)).limit(1)
+        db.select().from(users).where(eq(users.id, userId)).limit(1),
+        getApprovedOverTimeDatesSet(userId, fromDate, toDate)
     ]);
 
     const sysHolidays = holSystem[0] || { type: 'fixed', days: [], workNum: 0, holidaysNum: 0 };
@@ -400,7 +402,7 @@ export const calculateAttendanceReport = async (userId: string, fromDateStr: str
             const isApprovedOnline = isCheckinOnline && (att.isRequestOnline || isOnlineAllowedDay || (oReq && oReq.status === 'approve'));
 
             let dayDelay = 0;
-            let over_time = 0;
+            let onsiteOvertimeMinutes = 0;
             if (isApprovedOnline) {
                 // للأيام الأونلاين المعتمدة: ساعات العمل مرنة في أي وقت خلال اليوم
                 // التأخير يُحسب فقط عند وجود عجز في إجمالي ساعات العمل المطلوبة للشيفت بعد خصم الاستئذانات المعتمدة
@@ -411,9 +413,6 @@ export const calculateAttendanceReport = async (userId: string, fromDateStr: str
                         permissionHours: pHours,
                         delayPermissionMinutes,
                     });
-                    if (workedHours > dailyOfficial) {
-                        over_time = workedHours - dailyOfficial;
-                    }
                 }
             } else {
                 // للأيام الحضورية Onsite: مواعيد الحضور والانصراف ملزمة وفق بداية ونهاية الشيفت
@@ -430,8 +429,17 @@ export const calculateAttendanceReport = async (userId: string, fromDateStr: str
                     permissionHours: pHours,
                     delayPermissionMinutes,
                 });
-                over_time = overtimeMinutes / 60;
+                onsiteOvertimeMinutes = overtimeMinutes;
             }
+
+            const over_time = calculateOvertimeHours({
+                isOvertimeApproved: approvedOverTimeDates.has(dStr),
+                isApprovedOnline,
+                hasCheckedOut,
+                workedHours,
+                dailyOfficialHours: dailyOfficial,
+                onsiteOvertimeMinutes,
+            });
 
             att.delay = dayDelay;
 

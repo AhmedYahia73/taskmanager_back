@@ -12,6 +12,7 @@ export * from "./superadmin/holidays";
 export * from "./superadmin/attendance";
 export * from "./superadmin/permissions";
 export * from "./superadmin/extraTimeRequests";
+export * from "./superadmin/overTimeRequests";
 export * from "./superadmin/zones";
 export * from "./superadmin/shifts";
 export * from "./superadmin/salaries";

@@ -7,6 +7,15 @@ import {
     getHolidaysSystem, updateHolidaysSystem,
     getExtraTimeRequests, updateExtraTimeRequestStatus, deleteExtraTimeRequest, addExtraTimeRequest
 } from "../../controllers/admin/hrm";
+import {
+    getAdminOverTimeRequests,
+    addAdminOverTimeRequest,
+    updateAdminOverTimeRequest,
+    updateAdminOverTimeRequestStatus,
+    deleteAdminOverTimeRequest,
+} from "../../controllers/admin/overTimeRequests";
+import { checkAdmin } from "../../middlewares/checkpermission";
+import { getAttendanceSheet } from "../../controllers/admin/attendanceSheet";
 
 const hrmRouter = Router();
 
@@ -37,8 +46,16 @@ hrmRouter.post("/extra-time-requests", addExtraTimeRequest);
 hrmRouter.put("/extra-time-requests/:id/status", updateExtraTimeRequestStatus);
 hrmRouter.delete("/extra-time-requests/:id", deleteExtraTimeRequest);
 
+// OverTime Requests (Admin only)
+hrmRouter.get("/over-time-requests", checkAdmin(), getAdminOverTimeRequests);
+hrmRouter.post("/over-time-requests", checkAdmin(), addAdminOverTimeRequest);
+hrmRouter.put("/over-time-requests/:id", checkAdmin(), updateAdminOverTimeRequest);
+hrmRouter.put("/over-time-requests/:id/status", checkAdmin(), updateAdminOverTimeRequestStatus);
+hrmRouter.delete("/over-time-requests/:id", checkAdmin(), deleteAdminOverTimeRequest);
+
 // Attendance
 hrmRouter.get("/attendance", getAttendance);
+hrmRouter.get("/attendance-sheet", checkAdmin(), getAttendanceSheet);
 hrmRouter.get("/attendance/status/:userId", getUserAttendanceCurrentStatus);
 hrmRouter.post("/attendance", addAttendance);
 hrmRouter.put("/attendance/:id", updateAttendance);

@@ -27,8 +27,29 @@ export const getEmployeeLive = async (req: Request, res: Response) => {
         const startOfDay = new Date(todayStr + 'T00:00:00');
         const endOfDay = new Date(todayStr + 'T23:59:59');
 
+
+        // Only include users who actually attended today
+        const todayAttendedRows = await db
+            .selectDistinct({ userId: attendance.userId })
+            .from(attendance)
+            .where(and(gte(attendance.from, startOfDay), lte(attendance.from, endOfDay)));
+
+        const attendedUserIds = todayAttendedRows.map(r => r.userId).filter(Boolean);
+        if (attendedUserIds.length === 0) {
+            return SuccessResponse(res, {
+                users: [],
+                pagination: {
+                    total: 0,
+                    page,
+                    limit,
+                    totalPages: 0
+                }
+            }, 200);
+        }
+
         let whereConditions: SQL[] = [
-            or(eq(users.role, "engineer"), eq(users.role, "leader_sales")) as SQL
+            or(eq(users.role, "engineer"), eq(users.role, "leader_sales")) as SQL,
+            inArray(users.id, attendedUserIds)
         ];
 
         if (search) {
