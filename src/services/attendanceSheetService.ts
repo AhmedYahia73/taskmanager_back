@@ -2,7 +2,7 @@
 
 import { db } from "../models/db";
 import { departments, users } from "../models/schema";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { calculateAttendanceReport } from "./attendanceService";
 import { formatHoursToHHMM } from "../utils/attendanceDelay";
 
@@ -33,6 +33,10 @@ export interface AttendanceSheetRow {
   onlineAllDays: number;
   onlineHours: number;
   onlineHoursFormatted: string;
+  holidayDays: number;
+  holidayWithApproveDays: number;
+  holidayWithoutRequestDays: number;
+  holidayWithRejectDays: number;
   delayHours: number;
   delayFormatted: string;
   overtimeHours: number;
@@ -61,7 +65,11 @@ export const getAttendanceSheetData = async ({
     .from(users)
     .leftJoin(departments, eq(users.department_id, departments.id))
     .where(eq(users.status, "active"))
-    .orderBy(asc(users.name));
+    .orderBy(
+      sql`CASE WHEN ${departments.name} IS NULL THEN 1 ELSE 0 END`,
+      asc(departments.name),
+      asc(users.name)
+    );
 
   const trimmedSearch = search.trim().toLowerCase();
   const filteredUsers = trimmedSearch
@@ -92,11 +100,17 @@ export const getAttendanceSheetData = async ({
       let onlineCheckoutOnlyDays = 0;
       let onlineAllDays = 0;
       let onlineHours = 0;
+      let holidayWithApproveDays = 0;
+      let holidayWithoutRequestDays = 0;
+      let holidayWithRejectDays = 0;
       let delayHours = 0;
       let overtimeHours = 0;
 
       for (const rep of reports) {
         onsiteDays += rep.summary.onsiteDays || 0;
+        holidayWithApproveDays += rep.summary.holidayApproved || 0;
+        holidayWithoutRequestDays += rep.summary.unexcusedAbsence || 0;
+        holidayWithRejectDays += rep.summary.holidayRejected || 0;
         delayHours += rep.summary.totalDelayHours || 0;
         overtimeHours += rep.summary.totalOvertimeHours || 0;
 
@@ -132,6 +146,10 @@ export const getAttendanceSheetData = async ({
         onlineAllDays,
         onlineHours: Number(onlineHours.toFixed(2)),
         onlineHoursFormatted: formatHoursToHHMM(onlineHours),
+        holidayDays: holidayWithApproveDays + holidayWithoutRequestDays + holidayWithRejectDays,
+        holidayWithApproveDays,
+        holidayWithoutRequestDays,
+        holidayWithRejectDays,
         delayHours: Number(delayHours.toFixed(2)),
         delayFormatted: formatHoursToHHMM(delayHours),
         overtimeHours: Number(overtimeHours.toFixed(2)),

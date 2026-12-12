@@ -294,6 +294,10 @@
           "onlineAllDays": 3,
           "onlineHours": 40.5,
           "onlineHoursFormatted": "40:30",
+          "holidayDays": 4,
+          "holidayWithApproveDays": 2,
+          "holidayWithoutRequestDays": 1,
+          "holidayWithRejectDays": 1,
           "delayHours": 1.5,
           "delayFormatted": "01:30",
           "overtimeHours": 2,
@@ -303,7 +307,7 @@
     }
   }
   ```
-- **الشرح**: يحسب ملخص الحضور لكل موظف فعال عبر الشهور المختارة باستخدام نفس محرك `calculateAttendanceReport` بدقة 100%، ويرجع عدد أيام الحضور، أيام الأونلاين وتفصيلها (`checkin only`, `checkout only`, `all`)، وساعات الأونلاين والتأخير بصيغة `HH:MM`.
+- **الشرح**: يحسب ملخص الحضور لكل موظف فعال عبر الشهور المختارة باستخدام نفس محرك `calculateAttendanceReport` بدقة 100%، ويرجع عدد أيام الحضور، أيام الأونلاين وتفصيلها (`checkin only`, `checkout only`, `all`)، وساعات الـ Overtime المعتمدة (`over_time_requests.status = 'approve'`) وساعات التأخير بصيغة `HH:MM` (مثل `09:00`).
 
 ---
 
