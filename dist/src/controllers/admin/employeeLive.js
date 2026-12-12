@@ -16,8 +16,26 @@ const getEmployeeLive = async (req, res) => {
         const todayStr = now.toISOString().split('T')[0];
         const startOfDay = new Date(todayStr + 'T00:00:00');
         const endOfDay = new Date(todayStr + 'T23:59:59');
+        // Only include users who actually attended today
+        const todayAttendedRows = await db_1.db
+            .selectDistinct({ userId: schema_1.attendance.userId })
+            .from(schema_1.attendance)
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.gte)(schema_1.attendance.from, startOfDay), (0, drizzle_orm_1.lte)(schema_1.attendance.from, endOfDay)));
+        const attendedUserIds = todayAttendedRows.map(r => r.userId).filter(Boolean);
+        if (attendedUserIds.length === 0) {
+            return (0, response_1.SuccessResponse)(res, {
+                users: [],
+                pagination: {
+                    total: 0,
+                    page,
+                    limit,
+                    totalPages: 0
+                }
+            }, 200);
+        }
         let whereConditions = [
-            (0, drizzle_orm_1.or)((0, drizzle_orm_1.eq)(schema_1.users.role, "engineer"), (0, drizzle_orm_1.eq)(schema_1.users.role, "leader_sales"))
+            (0, drizzle_orm_1.or)((0, drizzle_orm_1.eq)(schema_1.users.role, "engineer"), (0, drizzle_orm_1.eq)(schema_1.users.role, "leader_sales")),
+            (0, drizzle_orm_1.inArray)(schema_1.users.id, attendedUserIds)
         ];
         if (search) {
             const searchPattern = `%${search}%`;

@@ -405,6 +405,7 @@ export const executeCheckInLogic = async (
     "Saturday",
   ];
   const currentDayName = daysOfWeek[new Date().getDay()];
+  const isOnlineDay = isOnlineDayAllowed(currentDayName, currentUser[0]?.online_days, systemSettings?.online_days);
 
   let isRequestOnline = false;
   if (!onsite) {

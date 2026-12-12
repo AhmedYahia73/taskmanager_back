@@ -6,13 +6,14 @@ const schema_1 = require("../models/schema");
 const drizzle_orm_1 = require("drizzle-orm");
 const onlineDays_1 = require("../utils/onlineDays");
 const attendanceDelay_1 = require("../utils/attendanceDelay");
+const overTimeRequestService_1 = require("./overTimeRequestService");
 const calculateAttendanceReport = async (userId, fromDateStr, toDateStr, page = 1, limit = 10) => {
     const fromDate = new Date(fromDateStr);
     fromDate.setHours(0, 0, 0, 0);
     const toDate = new Date(toDateStr);
     toDate.setHours(23, 59, 59, 999);
     // Fetch all related data in the date range
-    const [attRecords, holReqs, onlReqs, permReqs, holSystem, sysSettingsData, userData] = await Promise.all([
+    const [attRecords, holReqs, onlReqs, permReqs, holSystem, sysSettingsData, userData, approvedOverTimeDates] = await Promise.all([
         db_1.db.select().from(schema_1.attendance)
             .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.attendance.userId, userId), (0, drizzle_orm_1.gte)(schema_1.attendance.from, fromDate), (0, drizzle_orm_1.lte)(schema_1.attendance.from, toDate)))
             .orderBy((0, drizzle_orm_1.asc)(schema_1.attendance.from)),
@@ -24,7 +25,8 @@ const calculateAttendanceReport = async (userId, fromDateStr, toDateStr, page = 
             .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.permissions.userId, userId), (0, drizzle_orm_1.gte)(schema_1.permissions.date, fromDate), (0, drizzle_orm_1.lte)(schema_1.permissions.date, toDate), (0, drizzle_orm_1.eq)(schema_1.permissions.status, "approve"))),
         db_1.db.select().from(schema_1.holidays).limit(1),
         db_1.db.select().from(schema_1.settings).orderBy((0, drizzle_orm_1.desc)(schema_1.settings.createdAt)).limit(1),
-        db_1.db.select().from(schema_1.users).where((0, drizzle_orm_1.eq)(schema_1.users.id, userId)).limit(1)
+        db_1.db.select().from(schema_1.users).where((0, drizzle_orm_1.eq)(schema_1.users.id, userId)).limit(1),
+        (0, overTimeRequestService_1.getApprovedOverTimeDatesSet)(userId, fromDate, toDate)
     ]);
     const sysHolidays = holSystem[0] || { type: 'fixed', days: [], workNum: 0, holidaysNum: 0 };
     const sysSettings = sysSettingsData[0] || {};
@@ -351,7 +353,7 @@ const calculateAttendanceReport = async (userId, fromDateStr, toDateStr, page = 
             // أما إذا حضر في المقر (onsite) وانصرف أونلاين، فتظل مواعيد الشيفت ملزمة لحساب التأخير والإضافي
             const isApprovedOnline = isCheckinOnline && (att.isRequestOnline || isOnlineAllowedDay || (oReq && oReq.status === 'approve'));
             let dayDelay = 0;
-            let over_time = 0;
+            let onsiteOvertimeMinutes = 0;
             if (isApprovedOnline) {
                 // للأيام الأونلاين المعتمدة: ساعات العمل مرنة في أي وقت خلال اليوم
                 // التأخير يُحسب فقط عند وجود عجز في إجمالي ساعات العمل المطلوبة للشيفت بعد خصم الاستئذانات المعتمدة
@@ -362,9 +364,6 @@ const calculateAttendanceReport = async (userId, fromDateStr, toDateStr, page = 
                         permissionHours: pHours,
                         delayPermissionMinutes,
                     });
-                    if (workedHours > dailyOfficial) {
-                        over_time = workedHours - dailyOfficial;
-                    }
                 }
             }
             else {
@@ -382,8 +381,16 @@ const calculateAttendanceReport = async (userId, fromDateStr, toDateStr, page = 
                     permissionHours: pHours,
                     delayPermissionMinutes,
                 });
-                over_time = overtimeMinutes / 60;
+                onsiteOvertimeMinutes = overtimeMinutes;
             }
+            const over_time = (0, attendanceDelay_1.calculateOvertimeHours)({
+                isOvertimeApproved: approvedOverTimeDates.has(dStr),
+                isApprovedOnline,
+                hasCheckedOut,
+                workedHours,
+                dailyOfficialHours: dailyOfficial,
+                onsiteOvertimeMinutes,
+            });
             att.delay = dayDelay;
             totalDelayAcc += dayDelay;
             summary.totalPermissionHours += pHours;

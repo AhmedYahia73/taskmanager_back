@@ -7,6 +7,7 @@ exports.isPointNearPolygon = isPointNearPolygon;
 exports.isPointInPolygon = isPointInPolygon;
 exports.parseTimeToSeconds = parseTimeToSeconds;
 exports.normalizeMac = normalizeMac;
+exports.hasApprovedOnlineAccess = hasApprovedOnlineAccess;
 const db_1 = require("../models/db");
 const schema_1 = require("../models/schema");
 const drizzle_orm_1 = require("drizzle-orm");
@@ -131,6 +132,21 @@ function normalizeMac(mac) {
     if (!mac || typeof mac !== "string")
         return "";
     return mac.toLowerCase().replace(/[:-]/g, "").trim();
+}
+async function hasApprovedOnlineAccess(userId, dayName, userOnlineDays, systemOnlineDays, targetDate = new Date()) {
+    if ((0, onlineDays_1.isOnlineDayAllowed)(dayName, userOnlineDays, systemOnlineDays)) {
+        return true;
+    }
+    const dayStart = new Date(targetDate);
+    dayStart.setHours(0, 0, 0, 0);
+    const dayEnd = new Date(targetDate);
+    dayEnd.setHours(23, 59, 59, 999);
+    const approvedReqs = await db_1.db
+        .select({ id: schema_1.onlineRequests.id })
+        .from(schema_1.onlineRequests)
+        .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.onlineRequests.userId, userId), (0, drizzle_orm_1.eq)(schema_1.onlineRequests.status, "approve"), (0, drizzle_orm_1.gte)(schema_1.onlineRequests.date, dayStart), (0, drizzle_orm_1.lte)(schema_1.onlineRequests.date, dayEnd)))
+        .limit(1);
+    return approvedReqs.length > 0;
 }
 const getOpenAttendanceRecord = async (userId) => {
     const now = new Date();
@@ -283,21 +299,14 @@ const executeCheckInLogic = async (params) => {
     const isOnlineDay = (0, onlineDays_1.isOnlineDayAllowed)(currentDayName, currentUser[0]?.online_days, systemSettings?.online_days);
     let isRequestOnline = false;
     if (!onsite) {
-        if (isOnlineDay) {
-            isRequestOnline = true;
-        }
-        else {
-            const todayStart = new Date();
-            todayStart.setHours(0, 0, 0, 0);
-            const todayEnd = new Date();
-            todayEnd.setHours(23, 59, 59, 999);
-            const requests = await db_1.db
-                .select()
-                .from(schema_1.onlineRequests)
-                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.onlineRequests.userId, userId), (0, drizzle_orm_1.eq)(schema_1.onlineRequests.status, "approve"), (0, drizzle_orm_1.gte)(schema_1.onlineRequests.date, todayStart), (0, drizzle_orm_1.lte)(schema_1.onlineRequests.date, todayEnd)));
-            if (requests.length > 0) {
-                isRequestOnline = true;
-            }
+        isRequestOnline = await hasApprovedOnlineAccess(userId, currentDayName, currentUser[0]?.online_days, systemSettings?.online_days, new Date());
+        if (!isRequestOnline) {
+            return {
+                success: false,
+                statusCode: 403,
+                message: "You must be within the workplace zone or have an approved online request / scheduled online day to check in.",
+                action: "checkin",
+            };
         }
     }
     const now = new Date();
@@ -552,21 +561,16 @@ const executeCheckOutLogic = async (params) => {
         }
     }
     const isOnlineDayAtCheckout = (0, onlineDays_1.isOnlineDayAllowed)(currentDayStr, currentUser[0]?.online_days, systemSettings?.online_days);
-    // Check if there is an approved online request for today
-    let hasApprovedOnlineRequest = false;
-    const todayStartOnlineCheck = new Date(recordFromDate);
-    todayStartOnlineCheck.setHours(0, 0, 0, 0);
-    const todayEndOnlineCheck = new Date(recordFromDate);
-    todayEndOnlineCheck.setHours(23, 59, 59, 999);
-    const approvedOnlineReqs = await db_1.db
-        .select()
-        .from(schema_1.onlineRequests)
-        .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(schema_1.onlineRequests.userId, userId), (0, drizzle_orm_1.eq)(schema_1.onlineRequests.status, "approve"), (0, drizzle_orm_1.gte)(schema_1.onlineRequests.date, todayStartOnlineCheck), (0, drizzle_orm_1.lte)(schema_1.onlineRequests.date, todayEndOnlineCheck)))
-        .limit(1);
-    if (approvedOnlineReqs.length > 0) {
-        hasApprovedOnlineRequest = true;
+    const hasApprovedOnlineRequest = await hasApprovedOnlineAccess(userId, currentDayStr, currentUser[0]?.online_days, systemSettings?.online_days, new Date());
+    // Block checkout outside the workplace zone unless online work is approved for today
+    if (!departureOnsite && !hasApprovedOnlineRequest) {
+        return {
+            success: false,
+            statusCode: 403,
+            message: "You must be within the workplace zone or have an approved online request / scheduled online day to check out.",
+            action: "checkout",
+        };
     }
-    // 🌐 اللى يعمل checkout خارج نطاق المكان يتحسب online
     const isOutsideLocation = !departureOnsite;
     const finalIsRequestOnline = isOutsideLocation
         ? true

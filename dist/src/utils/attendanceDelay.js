@@ -2,6 +2,8 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.calculateOnsiteLostMinutes = calculateOnsiteLostMinutes;
 exports.calculateDelayHours = calculateDelayHours;
+exports.calculateOvertimeHours = calculateOvertimeHours;
+exports.formatHoursToHHMM = formatHoursToHHMM;
 /**
  * Calculates late arrival, early departure, and overtime minutes against shift boundaries.
  * Coming early does not offset early departure, and staying late does not offset late arrival.
@@ -52,4 +54,30 @@ function calculateDelayHours({ rawLostMinutes, permissionHours, delayPermissionM
         return 0;
     }
     return Number((netLostMinutes / 60).toFixed(2));
+}
+/**
+ * Single source of truth for calculating overtime hours.
+ * Overtime is ONLY calculated when an OverTimeRequest is approved for the user on that date.
+ */
+function calculateOvertimeHours({ isOvertimeApproved, isApprovedOnline, hasCheckedOut, workedHours, dailyOfficialHours, onsiteOvertimeMinutes, }) {
+    if (!isOvertimeApproved || !hasCheckedOut) {
+        return 0;
+    }
+    if (isApprovedOnline) {
+        return workedHours > dailyOfficialHours
+            ? Number((workedHours - dailyOfficialHours).toFixed(2))
+            : 0;
+    }
+    return onsiteOvertimeMinutes > 0
+        ? Number((onsiteOvertimeMinutes / 60).toFixed(2))
+        : 0;
+}
+/**
+ * Formats decimal hours into zero-padded HH:MM (e.g., 9 -> "09:00", 1.5 -> "01:30").
+ */
+function formatHoursToHHMM(hours) {
+    const safeMinutes = Math.max(0, Math.round((hours || 0) * 60));
+    const h = Math.floor(safeMinutes / 60);
+    const m = safeMinutes % 60;
+    return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}`;
 }

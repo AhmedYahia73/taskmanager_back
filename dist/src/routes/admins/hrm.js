@@ -2,6 +2,9 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
 const hrm_1 = require("../../controllers/admin/hrm");
+const overTimeRequests_1 = require("../../controllers/admin/overTimeRequests");
+const checkpermission_1 = require("../../middlewares/checkpermission");
+const attendanceSheet_1 = require("../../controllers/admin/attendanceSheet");
 const hrmRouter = (0, express_1.Router)();
 // Holiday Requests
 hrmRouter.get("/holiday-requests", hrm_1.getHolidayRequests);
@@ -26,8 +29,15 @@ hrmRouter.get("/extra-time-requests", hrm_1.getExtraTimeRequests);
 hrmRouter.post("/extra-time-requests", hrm_1.addExtraTimeRequest);
 hrmRouter.put("/extra-time-requests/:id/status", hrm_1.updateExtraTimeRequestStatus);
 hrmRouter.delete("/extra-time-requests/:id", hrm_1.deleteExtraTimeRequest);
+// OverTime Requests (Admin only)
+hrmRouter.get("/over-time-requests", (0, checkpermission_1.checkAdmin)(), overTimeRequests_1.getAdminOverTimeRequests);
+hrmRouter.post("/over-time-requests", (0, checkpermission_1.checkAdmin)(), overTimeRequests_1.addAdminOverTimeRequest);
+hrmRouter.put("/over-time-requests/:id", (0, checkpermission_1.checkAdmin)(), overTimeRequests_1.updateAdminOverTimeRequest);
+hrmRouter.put("/over-time-requests/:id/status", (0, checkpermission_1.checkAdmin)(), overTimeRequests_1.updateAdminOverTimeRequestStatus);
+hrmRouter.delete("/over-time-requests/:id", (0, checkpermission_1.checkAdmin)(), overTimeRequests_1.deleteAdminOverTimeRequest);
 // Attendance
 hrmRouter.get("/attendance", hrm_1.getAttendance);
+hrmRouter.get("/attendance-sheet", (0, checkpermission_1.checkAdmin)(), attendanceSheet_1.getAttendanceSheet);
 hrmRouter.get("/attendance/status/:userId", hrm_1.getUserAttendanceCurrentStatus);
 hrmRouter.post("/attendance", hrm_1.addAttendance);
 hrmRouter.put("/attendance/:id", hrm_1.updateAttendance);
