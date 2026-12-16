@@ -24,6 +24,7 @@ import {
 } from "../../controllers/admin/tasks";
 import { catchAsync } from "../../utils/catchAsync";
 import { validate } from "../../middlewares/validation";
+import { checkAdmin } from "../../middlewares/checkpermission";
 import { createTasksSchema, updateTasksSchema, TaskIdSchema } from "../../controllers/admin/tasks";
 
 import { uploadTask, uploadVoice } from "../../middlewares/upload";
@@ -49,7 +50,7 @@ route.put("/reorder", catchAsync(reorderTasks));
 route.put("/bulk-status", catchAsync(bulkUpdateStatus));
 route.put("/:id", uploadTask.single("documentation"), validate(updateTasksSchema), catchAsync(updateTasks));
 route.delete("/:id/documentation", validate(TaskIdSchema), catchAsync(deleteTaskDocumentation));
-route.delete("/:id", validate(TaskIdSchema), catchAsync(deleteTasks));
+route.delete("/:id", checkAdmin(), validate(TaskIdSchema), catchAsync(deleteTasks));
 
 // Voice Notes routes
 route.get("/:id/voices", validate(TaskIdSchema), catchAsync(getTaskVoices));
